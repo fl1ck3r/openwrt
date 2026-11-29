@@ -4,6 +4,30 @@
 
 . /lib/functions/caldata.sh
 
+ex511_extract_misc_ro() {
+	local src_name="$1"
+	local mtd_idx mnt rc=1
+
+	mtd_idx=$(find_mtd_index "misc_data_ro")
+	[ -n "$mtd_idx" ] || return 1
+
+	mnt="/tmp/misc_ro_cal.$$"
+	mkdir -p "$mnt"
+
+	if ubiattach -m "$mtd_idx" -d 9 >/dev/null 2>&1; then
+		if mount -t ubifs -o ro ubi9:misc_ro "$mnt" >/dev/null 2>&1; then
+			if [ -s "$mnt/$src_name" ]; then
+				cp "$mnt/$src_name" "/lib/firmware/$FIRMWARE" && rc=0
+			fi
+			umount "$mnt" >/dev/null 2>&1
+		fi
+		ubidetach -d 9 >/dev/null 2>&1
+	fi
+
+	rmdir "$mnt" >/dev/null 2>&1
+	return "$rc"
+}
+
 board=$(board_name)
 
 case "$FIRMWARE" in
@@ -17,12 +41,11 @@ case "$FIRMWARE" in
 		ath11k_remove_regdomain
 		;;
 	tplink,ex511-v2)
-		# ART partition is erased on ISP-branded units (all 0xFF).
-		# Extract cal data from board-2.bin at offset 0x6c (108).
-		# Matches stock firmware behaviour: bdwlan.bin used as cal
-		# data fallback when ART is blank.
-		dd if=/lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin \
-		   of=/lib/firmware/$FIRMWARE bs=1 skip=108 count=131072 2>/dev/null
+		# Factory caldata is stored read-only in misc_data_ro (UBIFS misc_ro).
+		# Fall back to board-2.bin slice only if misc_ro extraction fails.
+		ex511_extract_misc_ro "0x04380000" || \
+			dd if=/lib/firmware/ath11k/IPQ5018/hw1.0/board-2.bin \
+			   of=/lib/firmware/$FIRMWARE bs=1 skip=108 count=131072 2>/dev/null
 		;;
 	elecom,wrc-x3000gs2|\
 	iodata,wn-dax3000gr|\
@@ -77,9 +100,8 @@ case "$FIRMWARE" in
 		ath11k_set_macflag
 		;;
 	tplink,ex511-v2)
-		caldata_extract "0:ART" 0x26800 0x20000
-		# TODO: patch MAC once source confirmed -- APPSBLENV contains
-		# dummy MACs on ISP-branded units, real MAC source unknown.
+		ex511_extract_misc_ro "0x043A0000" || \
+			caldata_extract "0:ART" 0x26800 0x20000
 		;;
 	elecom,wrc-x3000gs2|\
 	iodata,wn-dax3000gr|\

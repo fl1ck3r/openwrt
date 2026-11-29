@@ -266,8 +266,10 @@ define Device/tplink_ex511-v2
 	IMAGE/factory.ubi := append-ubi
 	IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
 	DEVICE_PACKAGES := ath11k-firmware-ipq5018-qcn6122 \
+		kmod-ath11k-smallbuffers \
 		kmod-dsa-realtek \
 		kmod-dsa-rtl8365mb \
-		ipq-wifi-tplink_ex511-v2
+		ipq-wifi-tplink_ex511-v2 \
+		ubi-utils
 endef
 TARGET_DEVICES += tplink_ex511-v2

@@ -1,0 +1,67 @@
+From: Ednan Costa <ednancosta-academico@users.noreply.github.com>
+Subject: [PATCH] net: dsa: realtek: rtl8365mb: add RTL8367S-VB (0x6642) and SGMII extint support
+
+RTL8367S-VB (observed on TP-Link EX511 v2 via MDIO1 @ 0x1d with GPIO 33
+reset) reports chip_id=0x6642 and chip_ver=0x0010. Add its chip_info
+entry and wire PHY_INTERFACE_MODE_SGMII on external interface port 6.
+
+Signed-off-by: Ednan Costa <ednancosta-academico@users.noreply.github.com>
+---
+--- a/drivers/net/dsa/realtek/rtl8365mb.c
++++ b/drivers/net/dsa/realtek/rtl8365mb.c
+@@ -545,6 +545,18 @@
+ 		.jam_size = ARRAY_SIZE(rtl8365mb_init_jam_8365mb_vc),
+ 	},
+ 	{
++		.name = "RTL8367S-VB",
++		.chip_id = 0x6642,
++		.chip_ver = 0x0010,
++		.extints = {
++			{ 6, 1, PHY_INTF(SGMII) | PHY_INTF(HSGMII) },
++			{ 7, 2, PHY_INTF(MII) | PHY_INTF(TMII) |
++				PHY_INTF(RMII) | PHY_INTF(RGMII) },
++		},
++		.jam_table = rtl8365mb_init_jam_8365mb_vc,
++		.jam_size = ARRAY_SIZE(rtl8365mb_init_jam_8365mb_vc),
++	},
++	{
+ 		.name = "RTL8367RB-VB",
+ 		.chip_id = 0x6367,
+ 		.chip_ver = 0x0020,
+@@ -1046,6 +1058,10 @@
+ 
+ 	if (extint->supported_interfaces & RTL8365MB_PHY_INTERFACE_MODE_RGMII)
+ 		phy_interface_set_rgmii(config->supported_interfaces);
++
++	if (extint->supported_interfaces & RTL8365MB_PHY_INTERFACE_MODE_SGMII)
++		__set_bit(PHY_INTERFACE_MODE_SGMII,
++			  config->supported_interfaces);
+ }
+ 
+ static void rtl8365mb_phylink_mac_config(struct phylink_config *config,
+@@ -1072,7 +1088,26 @@
+ 				port, ret);
+ 		return;
+ 	}
++
++	if (state->interface == PHY_INTERFACE_MODE_SGMII) {
++		const struct rtl8365mb_extint *extint =
++			rtl8365mb_get_port_extint(priv, port);
++		if (!extint)
++			return;
++		ret = regmap_update_bits(
++			priv->map,
++			RTL8365MB_DIGITAL_INTERFACE_SELECT_REG(extint->id),
++			RTL8365MB_DIGITAL_INTERFACE_SELECT_MODE_MASK(extint->id),
++			RTL8365MB_EXT_PORT_MODE_SGMII
++				<< RTL8365MB_DIGITAL_INTERFACE_SELECT_MODE_OFFSET(
++					extint->id));
++		if (ret)
++			dev_err(priv->dev,
++				"failed to configure SGMII mode on port %d: %d\n",
++				port, ret);
++		return;
++	}
+ 
+ 	/* TODO: Implement MII and RMII modes, which the RTL8365MB-VC also
+ 	 * supports

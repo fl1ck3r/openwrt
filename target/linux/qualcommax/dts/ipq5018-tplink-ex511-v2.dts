@@ -67,7 +67,7 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
-		bootargs = "console=ttyMSM0,115200n8 earlyprintk panic=10";
+		bootargs = "console=ttyMSM0,115200n8 earlyprintk panic=10 coherent_pool=2M";
 	};
 
 	/*
@@ -198,19 +198,15 @@
 		};
 	};
 
-	/*
-	 * UART pinctrl function name "blsp_uart" -- needs kernel verification
-	 * against ipq5018 tlmm driver function enum. Working in practice.
-	 */
 	serial_0_pins: serial0-pins {
 		rx {
 			pins = "gpio20";
-			function = "blsp_uart";
+			function = "blsp0_uart0";
 			bias-pull-up;
 		};
 		tx {
 			pins = "gpio21";
-			function = "blsp_uart";
+			function = "blsp0_uart0";
 			bias-pull-up;
 		};
 	};
@@ -227,46 +223,34 @@
 
 &mdio0 {
 	status = "okay";
+};
+
+&mdio1 {
+	status = "okay";
 	pinctrl-0 = <&mdio_pins>;
 	pinctrl-names = "default";
 
 	/*
-	 * reset-gpios intentionally omitted. GPIO 33 appeared in earlier
-	 * DTS revisions but has no supporting evidence: not present in
-	 * stock MP03.3 DTB gmac2_cfg, not in tp_gpio.ko, not in any
-	 * init script. RTL8367S reset GPIO for this board is unknown.
+	 * Switch reset GPIO confirmed from two independent stock sources:
+	 *  - Stock MP03.3 DTB: /soc/mdio@90000 :: phy-reset-gpio = <&tlmm 0x21 0x0>
+	 *    (0x21 = GPIO 33, active-low)
+	 *  - Stock qca-ssdk.ko rtl8367s_hw_init: pulls GPIO 33 low for 200ms,
+	 *    then high for 200ms ("reset by gpio33... done")
 	 */
+	reset-gpios = <&tlmm 33 GPIO_ACTIVE_LOW>;
+	reset-delay-us = <200000>;
+	reset-post-delay-us = <200000>;
 
 	/*
 	 * Switch: Realtek RTL8367S
 	 * Confirmed by visual PCB inspection: "RTL 8367S OBC23G1 G047B TAIWAN"
-	 * Connection: SGMII 2.5G to dp2 (SoC MAC)
-	 * Confirmed by stock MP03.3 DTB gmac2_cfg: rtl_switch_enable=1 on
-	 * gmac2 (base 0x39d00000).
-	 * Stock firmware initialises via /proc/rtl8367s/ (proprietary driver),
-	 * SGMII mode confirmed: echo 2 > /proc/rtl8367s/mii_type
-	 * Ports 0-4 confirmed active: rcS writes phy_reg for ports 0-4 only.
-	 *
-	 * Compatible string: "realtek,rtl8365mb" is correct for the whole
-	 * RTL836x family. Do NOT change to "realtek,rtl8367s" -- that string
-	 * does not exist in the kernel. The driver detects RTL8367S at runtime
-	 * via chip_id register 0x1300, matching chip_id=0x6367 (rtl8365mb.c
-	 * lines 526, 537, 549).
-	 *
-	 * MDIO address 0x1e (30): RTL8367S conventional default. Not confirmed
-	 * from stock firmware -- stock uses proc interface, not MDIO enumeration.
-	 * Verify via MDIO bus scan on hardware if possible.
-	 *
-	 * Port mapping: derived from DTS structure and rcS port iteration.
-	 * Physical cable verification recommended.
-	 *
-	 * Status: DSA driver correct and ready. Blocked on dp2 MAC driver
-	 * (qcom,nss-dp has no mainline driver in Linux 6.12). Will work
-	 * automatically once dp2 probes.
+	 * Connection: SGMII 2.5G to dp2 (SoC MAC) via MDIO1 (mdio@90000).
+	 * MDIO address 0x1d (29) confirmed by disassembling rtl8367c_smi_read
+	 * in stock qca-ssdk.ko (qca_mdio_read/write bus=1, phy_addr=29).
 	 */
-	switch@1e {
+	switch@1d {
 		compatible = "realtek,rtl8365mb";
-		reg = <0x1e>;
+		reg = <0x1d>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 
@@ -277,26 +261,31 @@
 			port@0 {
 				reg = <0>;
 				label = "wan";
+				phy-handle = <&rtl_phy0>;
 			};
 
 			port@1 {
 				reg = <1>;
 				label = "lan1";
+				phy-handle = <&rtl_phy1>;
 			};
 
 			port@2 {
 				reg = <2>;
 				label = "lan2";
+				phy-handle = <&rtl_phy2>;
 			};
 
 			port@3 {
 				reg = <3>;
 				label = "lan3";
+				phy-handle = <&rtl_phy3>;
 			};
 
 			port@4 {
 				reg = <4>;
 				label = "lan4";
+				phy-handle = <&rtl_phy4>;
 			};
 
 			port@6 {
@@ -305,10 +294,56 @@
 				phy-mode = "sgmii";
 
 				fixed-link {
-					speed = <2500>;
+					speed = <1000>;
 					full-duplex;
 				};
 			};
+		};
+
+		mdio {
+			compatible = "realtek,smi-mdio";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			rtl_phy0: ethernet-phy@0 {
+				reg = <0>;
+			};
+
+			rtl_phy1: ethernet-phy@1 {
+				reg = <1>;
+			};
+
+			rtl_phy2: ethernet-phy@2 {
+				reg = <2>;
+			};
+
+			rtl_phy3: ethernet-phy@3 {
+				reg = <3>;
+			};
+
+			rtl_phy4: ethernet-phy@4 {
+				reg = <4>;
+			};
+		};
+	};
+};
+
+&switch {
+	status = "okay";
+
+	switch_mac_mode = <MAC_MODE_SGMII_CHANNEL0>;
+
+	qcom,port_phyinfo {
+		port@1 {
+			port_id = <1>;
+			mdiobus = <&mdio0>;
+			phy_address = <7>;
+		};
+
+		port@2 {
+			port_id = <2>;
+			forced-speed = <1000>;
+			forced-duplex = <1>;
 		};
 	};
 };
@@ -324,27 +359,24 @@
 /*
  * dp2: SoC MAC for SGMII link to RTL8367S CPU port (PORT6).
  * Base address 0x39d00000, confirmed by stock DTB gmac2_cfg.
- * compatible = "qcom,nss-dp" (from ipq5018-ess.dtsi).
- * BLOCKED: no mainline driver for qcom,nss-dp in Linux 6.12.
- * Out-of-tree qca-nss-dp + qca-ssdk attempted and abandoned --
- * kernel panic (fal_mib_port_flush_counters, x0=0x2e0) on boot.
- * Waiting for upstream MAC driver (George Moussalem patch series).
  */
 &dp2 {
 	status = "okay";
 	phy-mode = "sgmii";
 	label = "cpu";
+
+	fixed-link {
+		speed = <1000>;
+		full-duplex;
+	};
 };
 
 /*
  * 2.4GHz radio: IPQ5018 integrated (AHB), ath11k path c000000.wifi.
  * Board data generated with ath11k-bdencoder from stock bdwlan.bin.
- * Cal data: ART partition all 0xFF on this unit (ISP-erased).
- * Firmware falls back to internal defaults -- radio functional.
- * fw-memory-mode=2 set during debugging; mode=1 may also work.
- * Status: phy0 appears. Scan broken pending removal of fake cal
- * file (files/lib/firmware/ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin
- * was bdwlan.bin copy, not real cal data -- must be deleted and rebuilt).
+ * Cal data: 0:ART is empty (0xFF) by factory design; real factory
+ * calibration lives in misc_data_ro (UBIFS volume misc_ro, file
+ * 0x04380000) and is extracted read-only by 11-ath11k-caldata.
  */
 &wifi {
 	status = "okay";
@@ -359,23 +391,12 @@
  * 001 JE437HXZ"). Stock firmware treats as QCN6122 throughout.
  * AHB path b00a040.wifi, protection domain q6_wcss_pd2.
  *
- * DISABLED -- target-wide firmware crash at ~59s (watchdog timeout).
- * Reproduced identically on Yuncore AX830 (same IPQ5018+QCN6122 combo),
- * confirming this is not EX511-specific. QMI init stalls, firmware never
- * completes handshake, watchdog fires. Root cause unknown.
- * Monitor OpenWrt qualcommax mailing list for target-wide fix.
+ * Stock MP03.3 DTB /soc/qcom_q6v5_wcss@CD00000 specifies:
+ *   boot-args = <0x1 0x4 0x2 0xf 0x0 0x0>;  (PCIE0, userpd2, reset GPIO 15)
  *
- * Full wifi1 config preserved in comments for when fix lands:
- *
- * &wifi1 {
- *     status = "okay";
- *     qcom,rproc = <&q6_wcss_pd2>;
- *     qcom,userpd-subsys-name = "q6v5_wcss_userpd2";
- *     qcom,ath11k-calibration-variant = "TP-Link-EX511-v2";
- *     qcom,ath11k-fw-memory-mode = <1>;
- *     qcom,bdf-addr = <0x4d100000>;
- *     qcom,m3-dump-addr = <0x4df00000>;
- * };
+ * Kept disabled for the initial 2.4GHz + 256MB RAM initramfs test; once
+ * 2.4GHz/RAM/switch results are collected, test enabling with PCIE0/GPIO 15
+ * boot-args on &q6v5_wcss and caldata 0x043A0000 from misc_ro.
  */
 &wifi1 {
 	status = "disabled";
@@ -460,10 +481,8 @@
 
 			partition@4c0000 {
 				/*
-				 * ART partition: all 0xFF on this unit.
-				 * Unit is ISP-branded; ART was erased before
-				 * delivery. Stock firmware falls back to
-				 * bdwlan.bin in squashfs for board data.
+				 * ART partition: factory-empty (all 0xFF) by design on this hardware;
+				 * real calibration data is stored in misc_data_ro (UBIFS misc_ro).
 				 */
 				label = "0:ART";
 				reg = <0x4c0000 0x100000>;
@@ -477,6 +496,11 @@
 			};
 
 			partition@640000 {
+				/*
+				 * UBIFS volume "misc_ro" holding factory caldata:
+				 *   0x04380000 (128 KiB, 2.4GHz)
+				 *   0x043A0000 (128 KiB, 5GHz)
+				 */
 				label = "misc_data_ro";
 				reg = <0x640000 0x600000>;
 				read-only;
